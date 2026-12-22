@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>AR Strike</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none}
+html,body{height:100%;overflow:hidden;background:#101a14;color:#f3f6ea;font-family:system-ui,sans-serif;touch-action:none}
+video,canvas.gl{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#hud{position:fixed;inset:0;z-index:2}
+.box{position:absolute;background:#101a14cc;border:1px solid #c8e06a66;border-radius:6px;padding:6px 10px;font-weight:700}
+#stats{left:10px;top:calc(10px + env(safe-area-inset-top));width:170px}
+#bar{height:10px;background:#0008;margin:4px 0}#hp{height:100%;width:100%;background:#c8e06a}
+#map{position:absolute;right:10px;top:calc(10px + env(safe-area-inset-top));width:110px;height:110px;border-radius:50%;background:#101a14bb;border:2px solid #c8e06a}
+#cross{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;border:2px solid #fff;border-radius:50%}
+#cross:after{content:"";position:absolute;left:13px;top:13px;width:4px;height:4px;background:#ff5a36;border-radius:2px}
+#cross.hit{border-color:#ff5a36;transform:scale(1.4)}
+button{font:800 17px system-ui;color:#f3f6ea;border:2px solid #fff8;border-radius:50%;position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));touch-action:none}
+#fire{right:20px;width:104px;height:104px;background:#e5431fd9}
+#reload{left:20px;width:80px;height:80px;background:#101a14cc}
+#hurt{position:absolute;inset:0;box-shadow:inset 0 0 90px 30px #e5231f;opacity:0;pointer-events:none;transition:opacity .25s}
+#menu{position:absolute;inset:0;background:#101a14e6;display:flex;flex-direction:column;justify-content:center;padding:28px;gap:14px}
+#menu h1{font-size:52px;line-height:1}
+#menu button{position:static;border-radius:8px;padding:16px;background:#c8e06a;color:#101a14;border:0}
+#menu #multi{background:transparent;color:#f3f6ea;border:2px solid #c8e06a}
+.off{display:none!important}
+#perm{position:absolute;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:24px}
+#perm div{background:#101a14;border:2px solid #c8e06a;border-radius:12px;padding:24px;max-width:340px;text-align:center;display:grid;gap:14px}
+#perm button{position:static;border-radius:8px;padding:14px;border:0;background:#c8e06a;color:#101a14}
+#perm #later{background:transparent;color:#f3f6ea}
+</style>
+</head>
+<body>
+<video id="cam" autoplay playsinline muted></video>
+<div id="hud">
+ <div id="hurt"></div>
+ <div class="box" id="stats">Health<div id="bar"><div id="hp"></div></div><div id="info"></div></div>
+ <canvas id="map" width="220" height="220"></canvas>
+ <div id="cross"></div>
+ <button id="reload">Reload</button><button id="fire">Fire</button>
+ <div id="menu">
+  <h1>AR Strike</h1>
+  <p id="msg">Play in an open, safe space. Turn around to find the gunmen and stay aware of real obstacles.</p>
+  <button id="start">Start game</button>
+  <button id="multi">Multiplayer</button>
+ </div>
+ <div id="perm" role="dialog" aria-modal="true" aria-labelledby="ptitle"><div>
+  <h2 id="ptitle">Camera access</h2>
+  <p id="pmsg">This game needs your back camera. Tap Allow camera, then choose Allow in the browser prompt. Video stays on your phone.</p>
+  <button id="allow">Allow camera</button>
+  <button id="later">Not now</button>
+ </div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), T=THREE, FLOOR=-1.5;
+const renderer=new T.WebGLRenderer({alpha:true,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.domElement.className='gl';
+document.body.insertBefore(renderer.domElement,$('hud'));
+const scene=new T.Scene(), camera=new T.PerspectiveCamera(65,innerWidth/innerHeight,.05,100);
+scene.add(new T.HemisphereLight(0xffffff,0x445533,.9));
+const sun=new T.DirectionalLight(0xfff1d6,.9);
+sun.position.set(4,8,3); sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-15,right:15,top:15,bottom:-15});
+sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const ground=new T.Mesh(new T.PlaneGeometry(60,60),new T.ShadowMaterial({opacity:.35}));
+ground.rotation.x=-Math.PI/2; ground.position.y=FLOOR; ground.receiveShadow=true; scene.add(ground);
+
+const mat=c=>new T.MeshStandardMaterial({color:c,roughness:.8});
+const M={uni:mat(0x4f5d35),vest:mat(0x2b3022),skin:mat(0xb9825f),gun:mat(0x17191b),boot:mat(0x221b14)};
+function part(g,m,x,y,z,parent){const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;parent.add(o);return o}
+const box=(w,h,d)=>new T.BoxGeometry(w,h,d), cyl=(a,b,h)=>new T.CylinderGeometry(a,b,h,10), ball=r=>new T.SphereGeometry(r,14,10);
+function limb(parent,x,y,len,r,m,endM){
+ const p=new T.Group();p.position.set(x,y,0);parent.add(p);
+ part(cyl(r,r*.8,len),m,0,-len/2,0,p);part(box(r*1.8,r*1.4,r*2.4),endM,0,-len,.03,p);return p;
+}
+function tag(name){
+ const c=document.createElement('canvas');c.width=256;c.height=80;
+ const t=new T.CanvasTexture(c), s=new T.Sprite(new T.SpriteMaterial({map:t,depthTest:false}));
+ s.scale.set(.9,.28,1);s.position.y=2.05;
+ s.draw=hp=>{const x=c.getContext('2d');x.clearRect(0,0,256,80);x.fillStyle='#fff';x.font='bold 34px sans-serif';x.textAlign='center';x.fillText(name,128,36);x.fillStyle='#000a';x.fillRect(28,52,200,16);x.fillStyle='#ff5a36';x.fillRect(28,52,2*Math.max(hp,0),16);t.needsUpdate=true};
+ s.draw(100);return s;
+}
+let soldiers=[],tracers=[],num=0;
+function spawn(){
+ const g=new T.Group(), body=new T.Group();g.add(body);
+ part(box(.46,.6,.26),M.uni,0,1.18,0,body);part(box(.5,.4,.32),M.vest,0,1.22,0,body);
+ const head=part(ball(.14),M.skin,0,1.65,0,body);head.userData.head=true;
+ part(ball(.17),M.vest,0,1.7,-.02,body).userData.head=true;
+ const legs=[-.13,.13].map(x=>limb(body,x,.88,.82,.1,M.uni,M.boot));
+ const arms=[-.29,.29].map(x=>limb(body,x,1.42,.55,.075,M.uni,M.skin));
+ const gun=new T.Group();gun.position.set(.12,1.2,.4);body.add(gun);
+ part(box(.07,.12,.55),M.gun,0,0,0,gun);part(cyl(.022,.022,.4),M.gun,0,.02,.45,gun).rotation.x=Math.PI/2;
+ part(box(.05,.2,.09),M.gun,0,-.14,.05,gun);
+ const name='Raider '+(++num), label=tag(name);g.add(label);
+ const a=Math.random()*Math.PI*2, d=num===1?4:5+Math.random()*6;
+ g.position.set(num===1?0:Math.sin(a)*d,FLOOR,num===1?-d:Math.cos(a)*d);
+ scene.add(g);
+ soldiers.push({g,body,legs,arms,gun,label,hp:100,t:Math.random()*6,cool:2.5,dead:0,range:3+Math.random()*3,side:Math.random()<.5?1:-1});
+}
+
+let ac;
+function noise(len,freq,vol){
+ if(!ac)return;const b=ac.createBuffer(1,ac.sampleRate*len,ac.sampleRate),d=b.getChannelData(0);
+ for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**3;
+ const s=ac.createBufferSource(),f=ac.createBiquadFilter(),v=ac.createGain();
+ s.buffer=b;f.type='lowpass';f.frequency.value=freq;v.gain.value=vol;s.connect(f);f.connect(v);v.connect(ac.destination);s.start();
+}
+function tracer(a,b,color){
+ const l=new T.Line(new T.BufferGeometry().setFromPoints([a,b]),new T.LineBasicMaterial({color}));
+ scene.add(l);tracers.push({l,t:.08});
+}
+
+let hp,ammo,score,playing=false,reloading=false,firing=false,shotWait=0,spawnWait=0;
+const pos=new T.Vector3(),dir=new T.Vector3(),ray=new T.Raycaster();
+function ui(){$('hp').style.width=Math.max(hp,0)+'%';$('info').textContent=(reloading?'Reloading…':'Ammo '+ammo+'/30')+'  Score '+score}
+function reload(){if(!playing||reloading||ammo===30)return;reloading=true;ui();noise(.3,900,.4);setTimeout(()=>{ammo=30;reloading=false;ui()},1400)}
+function shoot(){
+ if(!ammo){reload();return}
+ ammo--;noise(.18,2600,.7);if(navigator.vibrate)navigator.vibrate(25);
+ ray.set(pos,dir);
+ const hit=ray.intersectObjects(soldiers.filter(s=>!s.dead).map(s=>s.body),true)[0];
+ const end=hit?hit.point:pos.clone().addScaledVector(dir,25);
+ tracer(pos.clone().addScaledVector(dir,.6).add(new T.Vector3(0,-.12,0)),end,0xffe28a);
+ if(hit){
+  const s=soldiers.find(s=>{let o=hit.object;while(o&&o!==s.body)o=o.parent;return o});
+  s.hp-=hit.object.userData.head?100:34;s.label.draw(s.hp);noise(.1,500,.8);
+  $('cross').classList.add('hit');setTimeout(()=>$('cross').classList.remove('hit'),90);
+  if(s.hp<=0){s.dead=.001;score+=hit.object.userData.head?150:100;s.label.visible=false}
+ }
+ ui();
+}
+function update(dt){
+ shotWait-=dt;if(firing&&!reloading&&shotWait<=0){shoot();shotWait=.14}
+ spawnWait-=dt;
+ if(spawnWait<=0&&soldiers.filter(s=>!s.dead).length<Math.min(2+Math.floor(score/500),5)){spawn();spawnWait=2.5}
+ for(const s of soldiers){
+  if(s.dead){
+   s.dead+=dt;s.body.rotation.x=-Math.min(s.dead*s.dead*8,Math.PI/2);s.body.position.y=Math.min(s.dead,.15);
+   if(s.dead>2.5){scene.remove(s.g);s.gone=true}
+   continue;
+  }
+  const dx=pos.x-s.g.position.x,dz=pos.z-s.g.position.z,d=Math.hypot(dx,dz)||1;
+  s.g.rotation.y=Math.atan2(dx,dz);
+  const move=d>s.range, speed=move?(d>7?2:.9):0;
+  s.g.position.x+=(dx/d+dz/d*s.side*.4)*speed*dt;s.g.position.z+=(dz/d-dx/d*s.side*.4)*speed*dt;
+  s.t+=dt*speed*4;
+  const swing=move?Math.sin(s.t)*(speed>1?.8:.45):0;
+  s.legs[0].rotation.x=swing;s.legs[1].rotation.x=-swing;
+  const aim=!move;
+  s.arms.forEach((a,i)=>{a.rotation.x=aim?-1.35:-.7;a.rotation.z=i?-.25:.45});
+  s.gun.position.y=aim?1.4:1.12;s.gun.rotation.x=aim?0:.35;
+  s.body.position.y=move?Math.abs(Math.cos(s.t))*.05:0;
+  s.cool-=dt;
+  if(s.cool<=0&&d<9){
+   s.cool=1.4+Math.random()*1.6;noise(.2,1400,.35);
+   const muzzle=s.gun.localToWorld(new T.Vector3(0,0,.65)), hit=Math.random()<.45;
+   const to=pos.clone();to.y-=.3;if(!hit)to.x+=Math.random()<.5?.8:-.8;
+   tracer(muzzle,to,0xff7a3c);
+   if(hit){hp-=7;$('hurt').style.opacity=1;setTimeout(()=>$('hurt').style.opacity=0,150);ui();if(hp<=0)over()}
+  }
+ }
+ soldiers=soldiers.filter(s=>!s.gone);
+ tracers=tracers.filter(t=>(t.t-=dt)>0||(scene.remove(t.l),t.l.geometry.dispose(),false));
+}
+function radar(){
+ const c=$('map').getContext('2d'),yaw=Math.atan2(dir.x,-dir.z);
+ c.clearRect(0,0,220,220);c.fillStyle='#fff';c.beginPath();c.moveTo(110,96);c.lineTo(119,118);c.lineTo(101,118);c.fill();
+ c.fillStyle='#ff5a36';
+ for(const s of soldiers){if(s.dead)continue;
+  const x=s.g.position.x-pos.x,z=s.g.position.z-pos.z,a=Math.atan2(x,-z)-yaw,r=Math.min(Math.hypot(x,z)*10,98);
+  c.beginPath();c.arc(110+Math.sin(a)*r,110-Math.cos(a)*r,7,0,7);c.fill();
+ }
+}
+
+// Fallback aiming: motion sensors, plus finger drag
+let ori=null,dragYaw=0,dragPitch=0,last=null,xr=false,xrOK=false;
+const eu=new T.Euler(),q1=new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),q0=new T.Quaternion(),Z=new T.Vector3(0,0,1),qy=new T.Quaternion(),Y=new T.Vector3(0,1,0),R=Math.PI/180;
+addEventListener('deviceorientation',e=>{if(e.alpha!==null)ori=e});
+addEventListener('pointerdown',e=>{if(e.target.id==='hud')last=e});
+addEventListener('pointermove',e=>{if(last){dragYaw+=(e.clientX-last.clientX)*.004;dragPitch=Math.max(-1,Math.min(1,dragPitch+(e.clientY-last.clientY)*.004));last=e}});
+addEventListener('pointerup',()=>{last=null;firing=false});
+addEventListener('pointercancel',()=>{last=null;firing=false});
+function aimCamera(){
+ if(ori){
+  eu.set(ori.beta*R,ori.alpha*R,-ori.gamma*R,'YXZ');
+  camera.quaternion.setFromEuler(eu).multiply(q1).multiply(q0.setFromAxisAngle(Z,-(screen.orientation?screen.orientation.angle:0)*R));
+  camera.quaternion.premultiply(qy.setFromAxisAngle(Y,dragYaw));
+ }else camera.rotation.set(dragPitch,dragYaw,0,'YXZ');
+}
+let prev=0;
+renderer.setAnimationLoop(t=>{
+ const dt=Math.min((t-prev)/1000||0,.05);prev=t;
+ if(!xr)aimCamera();
+ renderer.render(scene,camera);
+ pos.setFromMatrixPosition(camera.matrixWorld);dir.set(0,0,-1).transformDirection(camera.matrixWorld);
+ if(playing){update(dt);radar()}
+});
+
+if(navigator.xr)navigator.xr.isSessionSupported('immersive-ar').then(v=>xrOK=v).catch(()=>{});
+async function openCam(){
+ if($('cam').srcObject)return;
+ $('cam').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+}
+function closeCam(){const v=$('cam');if(v.srcObject){v.srcObject.getTracks().forEach(t=>t.stop());v.srcObject=null}}
+$('allow').onclick=async()=>{
+ if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission().catch(()=>{});
+ try{await openCam();$('perm').classList.add('off')}
+ catch(e){$('pmsg').textContent='Camera is blocked. Open this page over https in Chrome, tap the icon beside the address, allow Camera, then try again.';$('allow').textContent='Try again'}
+};
+$('later').onclick=()=>$('perm').classList.add('off');
+async function openAR(){
+ if(xrOK){
+  closeCam();
+  try{
+   const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['dom-overlay'],domOverlay:{root:$('hud')}});
+   renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local');await renderer.xr.setSession(s);
+   xr=true;$('cam').classList.add('off');
+   s.addEventListener('end',()=>location.reload());return;
+  }catch(e){xrOK=false}
+ }
+ await openCam();
+}
+$('start').onclick=async()=>{
+ ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+ try{if(!xr)await openAR()}catch(e){$('msg').textContent='Camera did not open. Open this page over https in Chrome, allow camera access, then tap Start game again.';return}
+ soldiers.forEach(s=>scene.remove(s.g));soldiers=[];num=0;
+ hp=100;ammo=30;score=0;spawnWait=0;reloading=false;playing=true;ui();$('menu').classList.add('off');
+};
+function over(){playing=false;firing=false;$('msg').textContent='You were taken down. Score: '+score;$('start').textContent='Play again';$('menu').classList.remove('off')}
+$('multi').onclick=()=>$('msg').textContent='Multiplayer is phase 2 and is not built yet. Play solo with Start game.';
+$('fire').addEventListener('pointerdown',()=>{if(playing)firing=true});
+$('reload').onclick=reload;
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('resize',()=>{if(renderer.xr.isPresenting)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script>
+</body>
+</html>
