@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>AR Strike</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#101a14">
+<link rel="icon" href="icon-192.png">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none}
 html,body{height:100%;overflow:hidden;background:#101a14;color:#f3f6ea;font-family:system-ui,sans-serif;touch-action:none}
@@ -29,11 +32,19 @@ button{font:800 17px system-ui;color:#f3f6ea;border:2px solid #fff8;border-radiu
 #perm div{background:#101a14;border:2px solid #c8e06a;border-radius:12px;padding:24px;max-width:340px;text-align:center;display:grid;gap:14px}
 #perm button{position:static;border-radius:8px;padding:14px;border:0;background:#c8e06a;color:#101a14}
 #perm #later{background:transparent;color:#f3f6ea}
+#ui{position:absolute;inset:0}
+@media (orientation:portrait){body.playing #ui{inset:auto;left:50%;top:50%;width:100vh;height:100vw;transform:translate(-50%,-50%) rotate(90deg)}
+body.playing #fire{right:36px}body.playing #reload{left:36px}}
+@media (orientation:landscape) and (max-height:600px){
+ #menu{padding:12px 22%;gap:8px;overflow:auto;justify-content:safe center}#menu h1{font-size:34px}#menu button{padding:10px}
+ #perm{padding:10px}#perm div{padding:14px;gap:8px;max-width:440px;max-height:100%;overflow:auto}#perm button{padding:10px}
+ #fire{right:36px;width:96px;height:96px}#reload{left:36px}
+}
 </style>
 </head>
 <body>
 <video id="cam" autoplay playsinline muted></video>
-<div id="hud">
+<div id="hud"><div id="ui">
  <div id="hurt"></div>
  <div class="box" id="stats">Health<div id="bar"><div id="hp"></div></div><div id="info"></div></div>
  <canvas id="map" width="220" height="220"></canvas>
@@ -51,7 +62,7 @@ button{font:800 17px system-ui;color:#f3f6ea;border:2px solid #fff8;border-radiu
   <button id="allow">Allow camera</button>
   <button id="later">Not now</button>
  </div></div>
-</div>
+</div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), T=THREE, FLOOR=-1.5;
@@ -181,7 +192,7 @@ function radar(){
 let ori=null,dragYaw=0,dragPitch=0,last=null,xr=false,xrOK=false;
 const eu=new T.Euler(),q1=new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),q0=new T.Quaternion(),Z=new T.Vector3(0,0,1),qy=new T.Quaternion(),Y=new T.Vector3(0,1,0),R=Math.PI/180;
 addEventListener('deviceorientation',e=>{if(e.alpha!==null)ori=e});
-addEventListener('pointerdown',e=>{if(e.target.id==='hud')last=e});
+addEventListener('pointerdown',e=>{if((e.target.id==='ui'||e.target.id==='hud'))last=e});
 addEventListener('pointermove',e=>{if(last){dragYaw+=(e.clientX-last.clientX)*.004;dragPitch=Math.max(-1,Math.min(1,dragPitch+(e.clientY-last.clientY)*.004));last=e}});
 addEventListener('pointerup',()=>{last=null;firing=false});
 addEventListener('pointercancel',()=>{last=null;firing=false});
@@ -198,7 +209,7 @@ renderer.setAnimationLoop(t=>{
  if(!xr)aimCamera();
  renderer.render(scene,camera);
  pos.setFromMatrixPosition(camera.matrixWorld);dir.set(0,0,-1).transformDirection(camera.matrixWorld);
- if(playing){update(dt);radar()}
+ if(playing){const turn=innerHeight>innerWidth?-Math.PI/2:0;soldiers.forEach(s=>s.label.material.rotation=turn);update(dt);radar()}
 });
 
 if(navigator.xr)navigator.xr.isSessionSupported('immersive-ar').then(v=>xrOK=v).catch(()=>{});
@@ -229,9 +240,14 @@ $('start').onclick=async()=>{
  ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
  try{if(!xr)await openAR()}catch(e){$('msg').textContent='Camera did not open. Open this page over https in Chrome, allow camera access, then tap Start game again.';return}
  soldiers.forEach(s=>scene.remove(s.g));soldiers=[];num=0;
+ try{
+  if(!xr&&!document.fullscreenElement)await document.documentElement.requestFullscreen();
+  await screen.orientation.lock('landscape');
+ }catch(e){}
+ document.body.classList.add('playing');
  hp=100;ammo=30;score=0;spawnWait=0;reloading=false;playing=true;ui();$('menu').classList.add('off');
 };
-function over(){playing=false;firing=false;$('msg').textContent='You were taken down. Score: '+score;$('start').textContent='Play again';$('menu').classList.remove('off')}
+function over(){document.body.classList.remove('playing');playing=false;firing=false;$('msg').textContent='You were taken down. Score: '+score;$('start').textContent='Play again';$('menu').classList.remove('off')}
 $('multi').onclick=()=>$('msg').textContent='Multiplayer is phase 2 and is not built yet. Play solo with Start game.';
 $('fire').addEventListener('pointerdown',()=>{if(playing)firing=true});
 $('reload').onclick=reload;
